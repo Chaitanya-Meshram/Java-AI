@@ -1,0 +1,210 @@
+
+
+
+# ==========================================
+# 1. PROMETHEUS CONFIGMAP
+# ==========================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 5s
+
+    scrape_configs:
+      - job_name: 'spring-boot-app'
+        metrics_path: '/actuator/prometheus'
+        static_configs:
+          # Points to your Spring Boot app running locally on your host machine
+          - targets: ['host.minikube.internal:8080']
+
+# ==========================================
+# 1. PERSISTENT VOLUME CLAIMS (Storage)
+# ==========================================
+#apiVersion: v1
+#kind: PersistentVolumeClaim
+#metadata:
+#  name: pgvector-pvc
+#spec:
+#  accessModes:
+#    - ReadWriteOnce
+#  resources:
+#    requests:
+#      storage: 2Gi
+#      
+#---
+#apiVersion: v1
+#kind: PersistentVolumeClaim
+#metadata:
+#  name: qdrant-pvc
+#spec:
+#  accessModes:
+#    - ReadWriteOnce
+#  resources:
+#    requests:
+#      storage: 2Gi
+#
+#---
+#apiVersion: v1
+#kind: PersistentVolumeClaim
+#metadata:
+#  name: prometheus-pvc
+#spec:
+#  accessModes:
+#    - ReadWriteOnce
+#  resources:
+#    requests:
+#      storage: 2Gi
+        
+# ==========================================
+# 2. PGVECTOR (PostgreSQL)
+# ==========================================
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pgvector-db
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: pgvector-db
+  template:
+    metadata:
+      labels:
+        app: pgvector-db
+    spec:
+      containers:
+        - name: pgvector
+          image: ankane/pgvector:latest
+          env:
+            - name: POSTGRES_DB
+              value: "vectordb"
+            - name: POSTGRES_USER
+              value: "postgres"
+            - name: POSTGRES_PASSWORD
+              value: "postgres"
+          ports:
+            - containerPort: 5433
+#          volumeMounts:
+#            - name: pgvector-storage
+#              mountPath: /var/lib/postgresql/data
+#      volumes:
+#        - name: pgvector-storage
+#          persistentVolumeClaim:
+#            claimName: pgvector-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pgvector-db
+spec:
+  type: NodePort
+  selector:
+    app: pgvector-db
+  ports:
+    - port: 5432
+      targetPort: 5433
+      nodePort: 30433
+
+# ==========================================
+# 3. QDRANT
+# ==========================================
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: qdrant-db
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: qdrant-db
+  template:
+    metadata:
+      labels:
+        app: qdrant-db
+    spec:
+      containers:
+        - name: qdrant
+          image: qdrant/qdrant:latest
+          ports:
+            - containerPort: 6333
+            - containerPort: 6334
+#          volumeMounts:
+#            - name: qdrant-storage
+#              mountPath: /qdrant/storage
+#      volumes:
+#        - name: qdrant-storage
+#          persistentVolumeClaim:
+#            claimName: qdrant-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: qdrant-db
+spec:
+  type: NodePort
+  selector:
+    app: qdrant-db
+  ports:
+    - name: rest
+      port: 6333
+      targetPort: 6333
+      nodePort: 30333
+    - name: grpc
+      port: 6334
+      targetPort: 6334
+      nodePort: 30334
+
+# ==========================================
+# 4. PROMETHEUS
+# ==========================================
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: prometheus
+  template:
+    metadata:
+      labels:
+        app: prometheus
+    spec:
+      containers:
+        - name: prometheus
+          image: prom/prometheus:latest
+          ports:
+            - containerPort: 9090
+#          volumeMounts:
+#            - name: config-volume
+#              mountPath: /etc/prometheus/prometheus.yml
+#              subPath: prometheus.yml
+#            - name: prometheus-storage
+#              mountPath: /prometheus
+#      volumes:
+#        - name: config-volume
+#          configMap:
+#            name: prometheus-config
+#        - name: prometheus-storage
+#          persistentVolumeClaim:
+#            claimName: prometheus-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+spec:
+  type: NodePort
+  selector:
+    app: prometheus
+  ports:
+    - port: 9090
+      targetPort: 9090
+      nodePort: 30090
